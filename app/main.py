@@ -49,6 +49,7 @@ class Statement(Base):
     payable_fen: Mapped[int] = mapped_column(Integer, default=0)
     withheld_tax_fen: Mapped[int] = mapped_column(Integer, default=0)
     net_fen: Mapped[int] = mapped_column(Integer, default=0)
+    settlement_period: Mapped[str | None] = mapped_column(String(100), nullable=True)
     recipient: Mapped[str] = mapped_column(String(200), default="Test recipient")
     bank_account: Mapped[str] = mapped_column(String(200), default="0000000000000000")
     invoice_required: Mapped[bool] = mapped_column(default=False)
@@ -109,6 +110,7 @@ class CreateInput(BaseModel):
     bank_account: str = "0000000000000000"
     invoice_required: bool = False
     details: str = "[]"
+    settlement_period: str | None = Field(default=None, max_length=100)
 
 
 class NoteInput(BaseModel):
@@ -147,6 +149,13 @@ def send(statement_id: str, db: Session = Depends(get_db), user=Depends(actor)):
     return {"state": item.state, "notification": "queued"}
 
 
+@app.post("/api/admin/ref/statements/{statement_id}/awaiting-invoice")
+def await_invoice(statement_id: str, db: Session=Depends(get_db), user=Depends(actor)):
+    require(user, "finance"); item=fetch(db,statement_id)
+    if item.state!=State.approved or not item.invoice_required: raise HTTPException(409,"invoice is not required")
+    item.state=State.awaiting_invoice.value; log(db,item,"awaiting_invoice",user); db.commit(); return {"state":item.state}
+
+
 @app.patch("/api/admin/ref/statements/{statement_id}")
 def update_statement(statement_id: str, data: DetailUpdate, db: Session=Depends(get_db), user=Depends(actor)):
     require(user,"employee","finance"); item=fetch(db,statement_id)
@@ -176,7 +185,15 @@ def dispute(statement_id: str, data: NoteInput, db: Session=Depends(get_db), use
 def approve(statement_id: str, db: Session=Depends(get_db), user=Depends(actor)):
     require(user,"finance"); item=fetch(db,statement_id)
     if item.state not in (State.confirmed,State.disputed): raise HTTPException(409,"invalid transition")
-    item.state=(State.awaiting_invoice if item.invoice_required else State.approved).value; log(db,item,"approved",user); db.commit(); return {"state":item.state}
+    item.state=State.approved.value; log(db,item,"approved",user); db.commit(); return {"state":item.state}
+
+
+@app.post("/api/admin/ref/statements/{statement_id}/awaiting-invoice")
+def mark_awaiting_invoice(statement_id: str, db: Session=Depends(get_db), user=Depends(actor)):
+    require(user,"finance"); item=fetch(db,statement_id)
+    if not item.invoice_required: raise HTTPException(409,"invoice not required")
+    if item.state not in (State.approved, State.awaiting_invoice): raise HTTPException(409,"invalid transition")
+    item.state=State.awaiting_invoice.value; log(db,item,"awaiting_invoice",user); db.commit(); return {"state":item.state}
 
 
 @app.post("/api/admin/ref/statements/{statement_id}/void")
@@ -195,39 +212,65 @@ def save_upload(item, upload, kind):
 @app.post("/api/admin/ref/statements/{statement_id}/invoice")
 def invoice(statement_id: str, file: UploadFile=File(...), db: Session=Depends(get_db), user=Depends(actor)):
     require(user,"recipient"); item=fetch(db,statement_id)
-    if item.state!=State.awaiting_invoice: raise HTTPException(409,"invoice not expected")
-    item.invoice_path=save_upload(item,file,"invoice"); item.state=State.approved.value; log(db,item,"invoice_uploaded",user); db.commit(); return {"state":item.state}
+    if not item.invoice_required or item.state not in (State.awaiting_invoice, State.approved): raise HTTPException(409,"invoice not expected")
+    item.invoice_path=save_upload(item,file,"invoice"); item.state=State.awaiting_invoice.value; log(db,item,"invoice_uploaded",user); db.commit(); return {"state":item.state}
 
 
 @app.post("/api/admin/ref/statements/{statement_id}/paid")
 def paid(statement_id: str, paid_at: datetime=Form(...), payment_reference: str=Form(...), file: UploadFile=File(...), db: Session=Depends(get_db), user=Depends(actor)):
     require(user,"finance"); item=fetch(db,statement_id)
-    if item.state!=State.approved: raise HTTPException(409,"invalid transition")
+    if item.invoice_required:
+        if item.state not in (State.awaiting_invoice, State.approved) or not item.invoice_path:
+            raise HTTPException(409,"invoice required before payment")
+    elif item.state != State.approved:
+        raise HTTPException(409,"invalid transition")
     item.paid_at=paid_at; item.payment_reference=payment_reference; item.payment_proof_path=save_upload(item,file,"payment"); item.state=State.paid.value
     log(db,item,"paid",user,payment_reference); db.commit(); return {"state":item.state}
 
 
-def export_rows(items):
-    return [["id","recipient","bank_account","state","payable_fen","withheld_tax_fen","net_fen","details"], *[[x.id,x.recipient,"****"+x.bank_account[-4:],x.state,x.payable_fen,x.withheld_tax_fen,x.net_fen,x.details] for x in items]]
+def export_rows(item):
+    import json
+    try:
+        details = json.loads(item.details)
+    except (TypeError, ValueError):
+        details = [{"item": item.details, "basis": ""}]
+    if not isinstance(details, list):
+        details = [details]
+    summary = [f"payable_fen={item.payable_fen}", f"withheld_tax_fen={item.withheld_tax_fen}", f"net_fen={item.net_fen} = payable_fen - withheld_tax_fen"]
+    return [
+        ["id", item.id], ["recipient", item.recipient], ["bank_account", "****"+item.bank_account[-4:]],
+        ["state", item.state], ["payable_fen", item.payable_fen], ["withheld_tax_fen", item.withheld_tax_fen],
+        ["net_fen", item.net_fen], ["settlement_period", item.settlement_period or ""],
+        ["details", "item", "basis"],
+        *[["", detail.get("item", "") if isinstance(detail, dict) else str(detail), detail.get("basis", "") if isinstance(detail, dict) else ""] for detail in details],
+        ["calculation_basis_summary", *summary],
+    ]
 
 
 @app.get("/api/admin/ref/statements/{statement_id}/export")
 def export_one(statement_id: str, format: str="pdf", db: Session=Depends(get_db), user=Depends(actor)):
-    require(user,"finance","employee"); item=fetch(db,statement_id); rows=export_rows([item])
+    require(user,"finance","employee"); item=fetch(db,statement_id); rows=export_rows(item)
     if format=="xlsx":
         wb=Workbook(); ws=wb.active
         for row in rows: ws.append(row)
         out=BytesIO(); wb.save(out); return Response(out.getvalue(),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":f'attachment; filename="statement-{item.id}.xlsx"'})
     if format!="pdf": raise HTTPException(422,"format must be pdf or xlsx")
+    import textwrap
     out=BytesIO(); pdf=canvas.Canvas(out,pagesize=letter,pageCompression=0); y=750
     for row in rows:
-        pdf.drawString(40,y," | ".join(map(str,row))[:150]); y-=24
+        line = " | ".join(map(str,row))
+        for chunk in textwrap.wrap(line, width=85, break_long_words=False, break_on_hyphens=False) or [""]:
+            pdf.drawString(40,y,chunk); y-=14
+            if y < 50: pdf.showPage(); y=750
+        y-=10
+        if y < 50: pdf.showPage(); y=750
     pdf.save(); return Response(out.getvalue(),media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="statement-{item.id}.pdf"'})
 
 
 @app.get("/api/admin/ref/statements/payment-list.xlsx")
-def payment_list(db: Session=Depends(get_db), user=Depends(actor)):
-    require(user,"finance"); items=db.scalars(select(Statement).where(Statement.state==State.approved.value)).all(); rows=export_rows(items)
+def payment_list(settlement_period: str, db: Session=Depends(get_db), user=Depends(actor)):
+    require(user,"finance"); items=db.scalars(select(Statement).where(Statement.state==State.approved.value, Statement.settlement_period==settlement_period)).all()
+    rows=[["id","recipient","bank_account","state","payable_fen","withheld_tax_fen","net_fen","settlement_period"], *[[x.id,x.recipient,"****"+x.bank_account[-4:],x.state,x.payable_fen,x.withheld_tax_fen,x.net_fen,x.settlement_period] for x in items]]
     wb=Workbook(); ws=wb.active
     for row in rows: ws.append(row)
     out=BytesIO(); wb.save(out); return Response(out.getvalue(),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

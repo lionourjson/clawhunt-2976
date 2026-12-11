@@ -1,6 +1,6 @@
 # Settlement workflow API
 
-This repository contains a FastAPI and PostgreSQL implementation for fictional settlement records. It stores integer fen amounts and calculates `net_fen = payable_fen - withheld_tax_fen`; tax rates are not configured here.
+This repository contains a FastAPI and PostgreSQL implementation for fictional settlement records. It stores integer fen amounts and calculates `net_fen = payable_fen - withheld_tax_fen`; tax rates are not configured here. A statement may set `settlement_period` (for example `2026-12`); this is an explicit caller supplied period label.
 
 ## Run
 
@@ -19,21 +19,22 @@ The app takes `DATABASE_URL` and `UPLOAD_DIR` from environment variables. Upload
 
 ## Tests
 
-Tests connect to the PostgreSQL URL in `DATABASE_URL`. They clear records from `statements` and `statement_events` before each test; use a dedicated disposable test database. Verify migration state and run:
+Tests connect to the PostgreSQL URL in `DATABASE_URL`. They clear records from `statements` and `statement_events` before each test; use a dedicated disposable test database. Run the migration and tests:
 
 ```powershell
-alembic current
-python -m pytest
+alembic upgrade head
+python -m pytest -v
 ```
 
-The migration must be at `0001_statement_workflow` before tests run. Tests cover each supported path through confirmation, dispute, approval, invoice, payment, and void; three rejected transitions; seven-day auto-confirm with an audit event; confirmed-state edit locks; and PDF/XLSX bank-account masking.
+Tests cover each supported path through confirmation, dispute, approval, invoice, payment, and void; three rejected transitions; seven-day auto-confirm with an audit event; confirmed-state edit locks; statement-period payment-list filtering; per-line details and calculation-basis summaries in PDF/XLSX exports; and bank-account masking.
 
 ## Routes and boundaries
 
 - Create, send, recipient confirm/dispute, finance approve/void, invoice upload, payment and payment-proof upload are under `/api/admin/ref/statements`.
 - `POST /api/admin/ref/statements/tasks/auto-confirm` runs the seven-day job. Schedule this route from the deployment's job runner.
-- `GET /api/admin/ref/statements/{id}/export?format=pdf|xlsx` exports a statement. Bank account output is limited to the last four digits.
-- `GET /api/admin/ref/statements/payment-list.xlsx` exports all currently approved rows. The source request does not define a period field; add period filtering when the upstream statement-generation interface provides one.
+- `POST /api/admin/ref/statements/{id}/approve` always enters `approved`. For invoice-required records, finance uses `POST /awaiting-invoice` to enter `awaiting_invoice`, then the recipient uploads the invoice via `POST /invoice`, and finance completes `POST /paid` (requiring an uploaded invoice when `invoice_required=true`). Thus the `approved -> awaiting_invoice -> paid` milestones occur strictly in the requested order.
+- `GET /api/admin/ref/statements/{id}/export?format=pdf|xlsx` exports statement fields, each detail as its own row, and a separate calculation-basis summary. Bank account output is limited to the last four digits. Long PDF rows wrap across lines and pages.
+- `GET /api/admin/ref/statements/payment-list.xlsx?settlement_period=2026-12` exports approved statements whose explicit `settlement_period` exactly matches the requested label. No date is inferred from creation or approval timestamps; period assignment is supplied when the statement is created. The period is included in output.
 - Void responses include `reward_state: pending` as the integration signal for the upstream reward ledger. No bank payment is initiated here.
 
 The API records audit events for statement actions. It uses fictional sample values only.

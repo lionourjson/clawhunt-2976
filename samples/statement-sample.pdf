@@ -27,7 +27,7 @@ endobj
 endobj
 5 0 obj
 <<
-/Author (anonymous) /CreationDate (D:20261209203102+08'00') /Creator (anonymous) /Keywords () /ModDate (D:20261209203102+08'00') /Producer (ReportLab PDF Library - \(opensource\)) 
+/Author (anonymous) /CreationDate (D:20261211133601+08'00') /Creator (anonymous) /Keywords () /ModDate (D:20261211133601+08'00') /Producer (ReportLab PDF Library - \(opensource\)) 
   /Subject (unspecified) /Title (untitled) /Trapped /False
 >>
 endobj
@@ -38,12 +38,22 @@ endobj
 endobj
 7 0 obj
 <<
-/Length 348
+/Length 797
 >>
 stream
 1 0 0 1 0 0 cm  BT /F1 12 Tf 14.4 TL ET
-BT 1 0 0 1 40 750 Tm (id | recipient | bank_account | state | payable_fen | withheld_tax_fen | net_fen | details) Tj T* ET
-BT 1 0 0 1 40 726 Tm (sample-2976-0001 | Fictional Sample Co | ****3456 | approved | 125000 | 5000 | 120000 | [{"item":"referral reward","basis":"fictional sample calculati) Tj T* ET
+BT 1 0 0 1 40 750 Tm (id | sample-2976-0001) Tj T* ET
+BT 1 0 0 1 40 726 Tm (recipient | Fictional Sample Co) Tj T* ET
+BT 1 0 0 1 40 702 Tm (bank_account | ****3456) Tj T* ET
+BT 1 0 0 1 40 678 Tm (state | approved) Tj T* ET
+BT 1 0 0 1 40 654 Tm (payable_fen | 125000) Tj T* ET
+BT 1 0 0 1 40 630 Tm (withheld_tax_fen | 5000) Tj T* ET
+BT 1 0 0 1 40 606 Tm (net_fen | 120000) Tj T* ET
+BT 1 0 0 1 40 582 Tm (settlement_period |) Tj T* ET
+BT 1 0 0 1 40 558 Tm (details | item | basis) Tj T* ET
+BT 1 0 0 1 40 534 Tm ( | referral reward | fictional sample calculation) Tj T* ET
+BT 1 0 0 1 40 510 Tm (calculation_basis_summary | payable_fen=125000 | withheld_tax_fen=5000 |) Tj T* ET
+BT 1 0 0 1 40 496 Tm (net_fen=120000 = payable_fen - withheld_tax_fen) Tj T* ET
  
 endstream
 endobj
@@ -60,7 +70,7 @@ xref
 trailer
 <<
 /ID 
-[<c375005140e0eff570a4248a833b9844><c375005140e0eff570a4248a833b9844>]
+[<f3b7a8b3231e2136009e999ef430c09e><f3b7a8b3231e2136009e999ef430c09e>]
 % ReportLab generated PDF document -- digest (opensource)
 
 /Info 5 0 R
@@ -68,5 +78,5 @@ trailer
 /Size 8
 >>
 startxref
-1178
+1627
 %%EOF
